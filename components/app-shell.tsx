@@ -312,6 +312,7 @@ export function AppShell() {
               {tab === "facturen" && (
                 <div className="space-y-6">
                   <InvoiceUpload
+                    key={active.id}
                     invoices={data.invoices}
                     expenses={data.expenses}
                     onAdd={addUploaded}
