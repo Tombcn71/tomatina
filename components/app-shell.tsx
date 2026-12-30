@@ -9,6 +9,7 @@ import { DeadlineCalendar } from "@/components/deadline-calendar";
 import { ExpensesTab } from "@/components/expenses-tab";
 import { HomeTab } from "@/components/home-tab";
 import { IntakeForm } from "@/components/intake-form";
+import { YearSettlement } from "@/components/year-settlement";
 import { TripsTab } from "@/components/trips-tab";
 import { InvoiceUpload } from "@/components/invoice-upload";
 import { InvoicesTab } from "@/components/invoices-tab";
@@ -23,8 +24,7 @@ import { calculate } from "@/lib/tax";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-type Section =
-  "autonomo" | "ingresos" | "deudas" | "hogar" | "vacaciones";
+type Section = "autonomo" | "ingresos" | "deudas" | "hogar" | "vacaciones";
 type SubTab = "overzicht" | "facturen" | "kosten" | "kalender" | "intake";
 
 /** Alleen om de schermen te tonen zolang iemand het intakeformulier nog niet heeft opgeslagen. */
@@ -295,6 +295,7 @@ export function AppShell() {
                     paid={data.paid}
                     today={today}
                   />
+                  <YearSettlement summary={summary} paid={data.paid} />
                   <PaymentTimeline
                     summary={summary}
                     paid={data.paid}

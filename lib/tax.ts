@@ -24,6 +24,13 @@ const parse = (s: string) => {
   return new Date(y, m - 1, d);
 };
 const quarterOf = (d: Date) => Math.floor(d.getMonth() / 3) + 1;
+
+/** "2T 2026" voor een datum yyyy-mm-dd (leeg als de datum ongeldig is). */
+export function quarterLabel(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
+  const d = parse(date);
+  return `${quarterOf(d)}T ${d.getFullYear()}`;
+}
 const round = (n: number) => Math.round(n * 100) / 100;
 
 function quarterDue(year: number, q: number): Date {
@@ -74,10 +81,12 @@ export interface Summary {
   quarter: QuarterTotals;
   payments: Payment[];
   years: Record<number, QuarterTotals & { profit: number }>;
+  /** Totalen per kwartaal, sleutel "jaar-kwartaal" (bv. "2026-2") */
+  quarters: Record<string, QuarterTotals>;
 }
 
 export function calculate(data: AppData, today: Date): Summary {
-  if (!data.profile) return { scope: "q4", quarter: { income: 0, ivaOut: 0, retentions: 0, costs: 0, ivaIn: 0 }, payments: [], years: {} };
+  if (!data.profile) return { scope: "q4", quarter: { income: 0, ivaOut: 0, retentions: 0, costs: 0, ivaIn: 0 }, payments: [], years: {}, quarters: {} };
   const scope = data.profile.scope ?? "q4";
   const start = parse(data.profile.startDate);
   const expenses = data.expenses;
@@ -193,7 +202,7 @@ export function calculate(data: AppData, today: Date): Summary {
     const focused = payments.filter((p) => p.model !== "RETA" && inYear(p.id));
     focused.sort((a, b) => a.due.getTime() - b.due.getTime());
     const y = years[FOCUS.year] ?? { income: 0, ivaOut: 0, retentions: 0, costs: 0, ivaIn: 0 };
-    return { scope, quarter: { income: y.income, ivaOut: y.ivaOut, retentions: y.retentions, costs: y.costs, ivaIn: y.ivaIn }, payments: focused, years };
+    return { scope, quarter: { income: y.income, ivaOut: y.ivaOut, retentions: y.retentions, costs: y.costs, ivaIn: y.ivaIn }, payments: focused, years, quarters: q };
   }
 
   // Alleen het gekozen kwartaal tonen (303, 130, 349), plus het jaaroverzicht 390 bij Q4.
@@ -203,8 +212,25 @@ export function calculate(data: AppData, today: Date): Summary {
       : p.model !== "100" && p.model !== "RETA" && p.id.endsWith(`-${FOCUS.year}-${FOCUS.quarter}`),
   );
   focused.sort((a, b) => a.due.getTime() - b.due.getTime());
-  return { scope, quarter: get(FOCUS.year, FOCUS.quarter), payments: focused, years };
+  return { scope, quarter: get(FOCUS.year, FOCUS.quarter), payments: focused, years, quarters: q };
 }
 
 export const eur = (n: number) =>
   new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(n);
+
+/** Groepeert op kwartaal (1T eerst), binnen een kwartaal op datum. */
+export function groupByQuarter<T extends { date: string }>(items: T[], amountOf: (i: T) => number) {
+  const groups = new Map<string, { label: string; items: T[]; total: number }>();
+  for (const i of [...items].sort((a, b) => a.date.localeCompare(b.date))) {
+    const label = quarterLabel(i.date) || "—";
+    const g = groups.get(label) ?? { label, items: [], total: 0 };
+    g.items.push(i);
+    g.total += amountOf(i);
+    groups.set(label, g);
+  }
+  return [...groups.values()].sort((a, b) => {
+    const [qa, ya] = a.label.split("T ");
+    const [qb, yb] = b.label.split("T ");
+    return (ya ?? "").localeCompare(yb ?? "") || (qa ?? "").localeCompare(qb ?? "");
+  });
+}

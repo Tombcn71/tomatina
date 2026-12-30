@@ -161,7 +161,7 @@ export const TOOLS = [
   {
     name: "update_profile",
     description:
-      "Wijzig het profiel: startDate (yyyy-mm-dd), scope ('q4' = alleen 4e kwartaal 2026, 'year' = het hele jaar), clientTypes (lijst van 'eu', 'es', 'part') en retentionPct (elk percentage 0-100, bijvoorbeeld 7, 15 of 10.5). Geef alleen wat verandert.",
+      "Wijzig het profiel: startDate (yyyy-mm-dd), scope ('q4' = alleen 4e kwartaal 2026, 'year' = het hele jaar), clientTypes (lijst van 'eu', 'es', 'part') retentionPct (elk percentage 0-100, bijvoorbeeld 7, 15 of 10.5). Geef alleen wat verandert.",
     input_schema: {
       type: "object",
       properties: {
