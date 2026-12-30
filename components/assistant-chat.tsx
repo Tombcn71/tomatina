@@ -1,60 +1,13 @@
 "use client";
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { Loader2, MessageCircle, Send, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { applyTool } from "@/lib/assistant/tools";
+import { Mic, SendHorizontal, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Waveform } from "@/components/waveform";
 import { useLang, type Lang } from "@/lib/i18n";
-import { calculate } from "@/lib/tax";
-import type { AppData } from "@/lib/types";
+import { getRecognition, type Recognition } from "@/lib/speech";
 import { cn } from "@/lib/utils";
 
-type Msg = Anthropic.Beta.BetaMessageParam;
-type Block = Anthropic.Beta.BetaContentBlockParam;
-
-const COPY: Record<Lang, { open: string; title: string; placeholder: string; hello: string; examples: string[]; error: string; noKey: string; busy: string }> = {
-  es: {
-    open: "Asistente",
-    title: "Asistente",
-    placeholder: "Escribe aquí…",
-    hello: "Hola. Dime qué quieres apuntar y lo relleno por ti.",
-    examples: ["¿Cómo pido un aplazamiento del modelo 130?", "Factura de 1.200 € a Acme S.L. de hoy, con IVA y retención", "Gasto de 49 € en software", "Cobré 2.000 € de un cliente en diciembre"],
-    error: "Algo ha fallado. Inténtalo otra vez.",
-    noKey: "Falta la clave de la IA (ANTHROPIC_API_KEY) en el servidor.",
-    busy: "Demasiadas peticiones. Espera un minuto.",
-  },
-  nl: {
-    open: "Assistent",
-    title: "Assistent",
-    placeholder: "Typ hier…",
-    hello: "Hoi. Zeg wat je wilt noteren, dan vul ik het voor je in.",
-    examples: ["Hoe vraag ik uitstel van betaling aan voor modelo 130?", "Factuur van €1.200 aan Acme S.L. van vandaag, met IVA en retentie", "Kost van €49 aan software", "In december €2.000 ontvangen van een klant"],
-    error: "Er ging iets mis. Probeer het nog eens.",
-    noKey: "De AI-sleutel (ANTHROPIC_API_KEY) ontbreekt op de server.",
-    busy: "Te veel verzoeken. Wacht even een minuut.",
-  },
-};
-
-/** Compacte weergave van de huidige gegevens, met id's zodat de assistent kan wijzigen of verwijderen. */
-function snapshot(data: AppData, today: Date) {
-  const s = calculate(data, today);
-  const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return JSON.stringify({
-    hoy: day(today),
-    clientTypes: data.profile?.clientTypes,
-    invoices: data.invoices,
-    expenses: data.expenses,
-    clients: data.clients,
-    incomes: data.incomes,
-    debts: data.debts,
-    payments: s.payments.map((p) => ({ id: p.id, model: p.model, period: p.period, due: day(p.due), amount: p.amount, fileOnly: !!p.fileOnly, done: data.paid.includes(p.id) })),
-  });
-}
-
 interface Dossier {
-  authority?: string;
   title: string;
   debt: string;
   amount?: number;
@@ -65,10 +18,70 @@ interface Dossier {
   steps: string[];
   sedeUrl?: string;
 }
-const dossiers = (m: Msg): Dossier[] =>
-  m.role === "assistant" && Array.isArray(m.content)
-    ? (m.content as Block[]).flatMap((b) => (b.type === "tool_use" && b.name === "prepare_application" ? [b.input as Dossier] : []))
-    : [];
+type Item = { role: "user" | "assistant"; text: string } | { role: "card"; d: Dossier };
+
+const TYPE_SPEED = 14;
+const SPEECH: Record<Lang, string> = { es: "es-ES", nl: "nl-NL" };
+
+const COPY: Record<
+  Lang,
+  {
+    pill: string;
+    titlePrefix: string;
+    ask: string;
+    placeholder: string;
+    listening: string;
+    send: string;
+    mic: string;
+    micTip: string;
+    close: string;
+    open: string;
+    error: string;
+    noKey: string;
+    noDb: string;
+    login: string;
+    busy: string;
+    greeting: string;
+  }
+> = {
+  es: {
+    pill: "Pregúntale al asistente",
+    titlePrefix: "Asistente inteligente",
+    ask: "Pregúntame lo que quieras…",
+    placeholder: "Escribe o pulsa el micrófono…",
+    listening: "Te escucho…",
+    send: "Enviar",
+    mic: "Habla con el chat",
+    micTip: "Pulsa el micrófono y cuéntamelo con tu voz.",
+    close: "Cerrar",
+    open: "Abrir chat",
+    error: "Ahora mismo no puedo responder. Inténtalo de nuevo en un momento.",
+    noKey: "Falta la clave de la IA (ANTHROPIC_API_KEY) en el servidor.",
+    noDb: "La base de datos no está conectada (DATABASE_URL).",
+    login: "La sesión ha caducado. Vuelve a entrar con la contraseña.",
+    busy: "Demasiadas peticiones. Espera un minuto.",
+    greeting: "¡Hola! Soy tu asistente de autónomos. Puedo mirar tus datos, apuntar o corregir facturas y gastos y preparar trámites como un aplazamiento. Puedes escribirme en español o en neerlandés. ¿Qué necesitas?",
+  },
+  nl: {
+    pill: "Vraag het de assistent",
+    titlePrefix: "Slimme assistent",
+    ask: "Vraag me wat je wilt…",
+    placeholder: "Typ of tik op de microfoon…",
+    listening: "Ik luister…",
+    send: "Versturen",
+    mic: "Praat met de chat",
+    micTip: "Tik op de microfoon en vertel het met je stem.",
+    close: "Sluiten",
+    open: "Chat openen",
+    error: "Ik kan nu even niet antwoorden. Probeer het zo nog eens.",
+    noKey: "De AI-sleutel (ANTHROPIC_API_KEY) ontbreekt op de server.",
+    noDb: "De database is niet gekoppeld (DATABASE_URL).",
+    login: "Je sessie is verlopen. Log opnieuw in met het wachtwoord.",
+    busy: "Te veel verzoeken. Wacht even een minuut.",
+    greeting: "Hoi! Ik ben je assistent voor autónomos. Ik kijk direct in je gegevens, noteer of corrigeer facturen en kosten en maak aanvragen klaar, zoals uitstel van betaling. Je kunt me in het Nederlands of Spaans schrijven. Wat heb je nodig?",
+  },
+};
+
 const safeUrl = (u?: string) => {
   try {
     const h = new URL(u ?? "");
@@ -82,37 +95,38 @@ const dossierText = (d: Dossier) =>
     .filter((x, i, a) => x || a[i - 1])
     .join("\n");
 
+const bubble = "rounded-2xl rounded-bl-sm bg-white shadow-sm ring-1 ring-black/5";
+
 function DossierCard({ d }: { d: Dossier }) {
   const [copied, setCopied] = useState(false);
   const url = safeUrl(d.sedeUrl);
   return (
-    <div className="space-y-3 rounded-2xl border-2 border-primary/40 bg-card p-4 text-base">
-      <p className="font-semibold">{d.title}</p>
+    <div className={cn(bubble, "max-w-[96%] space-y-3 px-4 py-3")}>
+      <p className="font-bold">{d.title}</p>
       <p className="text-muted-foreground">
         {d.debt}
         {d.amount ? ` · ${d.amount} €` : ""}
         {d.installments ? ` · ${d.installments}×` : ""}
       </p>
-      <p className="whitespace-pre-wrap rounded-xl bg-muted p-3">{d.reason}</p>
+      <p className="rounded-xl bg-(--demo-soft)/60 p-3 whitespace-pre-line">{d.reason}</p>
       <ol className="list-decimal space-y-1 pl-5">
         {d.steps.map((s, i) => (
           <li key={i}>{s}</li>
         ))}
       </ol>
       <div className="flex flex-wrap gap-2">
-        <Button
+        <button
           type="button"
-          variant="outline"
-          className="h-10"
           onClick={() => {
             navigator.clipboard?.writeText(dossierText(d));
             setCopied(true);
           }}
+          className="rounded-full bg-white px-3.5 py-1.5 text-sm text-ink shadow-sm ring-1 ring-black/5 transition hover:bg-(--demo-soft)"
         >
           {copied ? "✓" : "Copiar"}
-        </Button>
+        </button>
         {url && (
-          <a href={url} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-primary-foreground">
+          <a href={url} target="_blank" rel="noreferrer" className="rounded-full bg-(--demo-brand) px-3.5 py-1.5 text-sm text-(--demo-on)">
             Sede
           </a>
         )}
@@ -121,163 +135,284 @@ function DossierCard({ d }: { d: Dossier }) {
   );
 }
 
-const shownText = (m: Msg): string => {
-  if (typeof m.content === "string") return m.content;
-  const blocks = m.content as Block[];
-  if (m.role === "user") {
-    const first = blocks[0];
-    return first && first.type === "text" ? first.text : "";
-  }
-  return blocks.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
-};
-
-export function AssistantChat({ data, onChange }: { data: AppData; onChange: (d: AppData) => void }) {
+export function AssistantChat({ personId, flush, reload }: { personId: string; flush: () => Promise<void>; reload: () => Promise<void> }) {
   const { lang } = useLang();
-  const c = COPY[lang];
+  const labels = COPY[lang];
+  const greeting = labels.greeting;
+  
   const [open, setOpen] = useState(false);
-  const [msgs, setMsgs] = useState<Msg[]>([]);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const dataRef = useRef(data);
-  const endRef = useRef<HTMLDivElement>(null);
+  // First time the chat opens, the mic pulses softly (a few seconds) so people notice they can talk.
+  const [micHint, setMicHint] = useState<"idle" | "on" | "done">("idle");
+  const [messages, setMessages] = useState<Item[]>([]);
+  const [thinking, setThinking] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [chars, setChars] = useState(0);
+  const [input, setInput] = useState("");
+  const [listening, setListening] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const recognition = useRef<Recognition | null>(null);
+  const canListen = useSyncExternalStore(
+    () => () => {},
+    () => Boolean(getRecognition()),
+    () => false,
+  );
 
   useEffect(() => {
-    dataRef.current = data;
-  }, [data]);
+    if (micHint !== "on") return;
+    const id = setTimeout(() => setMicHint("done"), 9000);
+    return () => clearTimeout(id);
+  }, [micHint]);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [msgs, busy, open]);
+    if (pending === null) return;
+    if (chars < pending.length) {
+      const id = setTimeout(() => setChars((c) => c + 1), TYPE_SPEED);
+      return () => clearTimeout(id);
+    }
+    const id = setTimeout(() => {
+      setMessages((m) => [...m, { role: "assistant", text: pending }]);
+      setPending(null);
+      setChars(0);
+    }, 150);
+    return () => clearTimeout(id);
+  }, [pending, chars]);
 
-  async function send(input: string) {
-    const q = input.trim();
-    if (!q || busy) return;
-    setText("");
-    setError("");
-    setBusy(true);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, thinking, chars, open]);
 
-    let history: Msg[] = [
-      ...msgs,
-      { role: "user", content: [{ type: "text", text: q }, { type: "text", text: `<datos>${snapshot(dataRef.current, today)}</datos>` }] },
-    ];
-    setMsgs(history);
+  useEffect(() => () => recognition.current?.stop(), []);
 
+  async function ask(question: string, base: Item[]) {
+    const next: Item[] = [...base, { role: "user", text: question }];
+    setMessages(next);
+    setThinking(true);
+    let reply = "";
     try {
-      for (let round = 0; round < 10; round++) {
-        const res = await fetch("/api/assistant", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: history }),
-        });
-        if (!res.ok) {
-          const e = (await res.json().catch(() => ({}))) as { error?: string };
-          setError(e.error === "no_key" ? c.noKey : e.error === "rate_limited" ? c.busy : c.error);
-          break;
-        }
-        const out = (await res.json()) as { content: Block[]; stop_reason: string };
-        history = [...history, { role: "assistant", content: out.content }];
-        setMsgs(history);
-        if (out.stop_reason === "pause_turn") continue; // zoekopdracht liep nog: gewoon doorgaan
-        if (out.stop_reason !== "tool_use") break;
-
-        const results: Block[] = [];
-        let next = dataRef.current;
-        for (const b of out.content) {
-          if (b.type !== "tool_use") continue;
-          const r = applyTool(next, b.name, b.input);
-          next = r.data;
-          results.push({ type: "tool_result", tool_use_id: b.id, content: r.message, is_error: !r.ok });
-        }
-        dataRef.current = next;
-        onChange(next);
-        history = [...history, { role: "user", content: results }];
-        setMsgs(history);
+      // Eerst opslaan wat nog niet in de database staat: de assistent leest rechtstreeks uit de database.
+      await flush();
+      const res = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          personId,
+          messages: next.flatMap((m) => (m.role === "card" ? [] : [{ role: m.role, text: m.text }])),
+        }),
+      });
+      if (!res.ok) {
+        const e = (await res.json().catch(() => ({}))) as { error?: string };
+        reply =
+          e.error === "no_key" ? labels.noKey : e.error === "no_db" ? labels.noDb : e.error === "rate_limited" ? labels.busy : res.status === 401 ? labels.login : labels.error;
+      } else {
+        const out = (await res.json()) as { text?: string; cards?: Dossier[]; changed?: boolean };
+        if (out.cards?.length) setMessages((m) => [...m, ...out.cards!.map((d) => ({ role: "card" as const, d }))]);
+        if (out.changed) await reload();
+        reply = out.text?.trim() || labels.error;
       }
     } catch {
-      setError(c.error);
-    } finally {
-      setBusy(false);
+      reply = labels.error;
     }
+    setThinking(false);
+    setChars(0);
+    setPending(reply || labels.error);
   }
 
-  const visible = msgs.filter((m) => shownText(m) || dossiers(m).length);
+  function openChat() {
+    setOpen(true);
+    setMicHint((h) => (h === "idle" ? "on" : h));
+    if (messages.length > 0 || pending !== null) return; // heropend: gesprek blijft staan
+    setChars(0);
+    setPending(greeting);
+  }
+
+  function submit(text = input) {
+    setMicHint("done");
+    const q = text.trim();
+    if (!q || thinking || pending !== null) return;
+    setInput("");
+    void ask(q, messages);
+  }
+
+  function toggleMic() {
+    setMicHint("done");
+    if (listening) {
+      recognition.current?.stop();
+      return;
+    }
+    const Ctor = getRecognition();
+    if (!Ctor) return;
+    const rec = new Ctor();
+    rec.lang = SPEECH[lang];
+    rec.interimResults = true;
+    // Keep listening through short pauses; stop only after a real silence (or when the mic is tapped again).
+    rec.continuous = true;
+    let finalText = "";
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    const armSilence = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => rec.stop(), 3000);
+    };
+    rec.onresult = (e) => {
+      finalText = Array.from(e.results)
+        .map((r) => r[0].transcript)
+        .join("");
+      setInput(finalText);
+      armSilence();
+    };
+    rec.onend = () => {
+      clearTimeout(silence);
+      setListening(false);
+      if (finalText.trim()) submit(finalText);
+    };
+    rec.onerror = () => {
+      clearTimeout(silence);
+      setListening(false);
+    };
+    recognition.current = rec;
+    setListening(true);
+    rec.start();
+    armSilence();
+  }
+
+  const busy = thinking || pending !== null;
+  const showTip = canListen && !messages.some((m) => m.role === "user") && !thinking && !listening;
+
+  if (!open) {
+    const pill =
+      "animate-in fade-in zoom-in-75 relative flex items-center gap-2.5 overflow-hidden rounded-full bg-(--demo-brand) px-5 py-3.5 font-semibold whitespace-nowrap text-(--demo-on) shadow-[0_16px_34px_-8px_rgba(0,0,0,0.55),0_5px_12px_rgba(0,0,0,0.25)] ring-1 ring-black/10 duration-500 [animation-delay:1000ms] [animation-fill-mode:backwards] transition hover:shadow-[0_20px_40px_-8px_rgba(0,0,0,0.65),0_6px_14px_rgba(0,0,0,0.28)]";
+    const shimmer = (
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 left-0 w-1/3 animate-shimmer bg-linear-to-r from-transparent via-white/50 to-transparent motion-reduce:hidden"
+      />
+    );
+    return (
+      <>
+        {/* Computer: pil rechtsonder. */}
+        <div className="fixed right-6 bottom-6 z-[70] hidden md:block">
+          <button onClick={openChat} aria-label={labels.open} className={cn(pill, "px-6 hover:scale-105")}>
+            {shimmer}
+            <Sparkles className="relative size-5" />
+            <span className="relative">{labels.pill}</span>
+          </button>
+        </div>
+        {/* Telefoon: pil onderin het midden. */}
+        <div className="fixed bottom-4 left-1/2 z-[70] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 md:hidden">
+          <button onClick={openChat} aria-label={labels.open} className={pill}>
+            {shimmer}
+            <Sparkles className="relative size-5" />
+            <span className="relative">{labels.pill}</span>
+          </button>
+        </div>
+      </>
+    );
+  }
 
   return (
-    <>
-      {!open && (
-        <Button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="fixed bottom-4 right-4 z-40 h-14 gap-2 rounded-full px-6 text-lg shadow-lg"
-        >
-          <MessageCircle className="size-6" />
-          {c.open}
-        </Button>
-      )}
-
-      {open && (
-        <div className="fixed inset-x-0 bottom-0 z-40 flex h-[85dvh] flex-col rounded-t-2xl border-2 border-border bg-card shadow-2xl sm:inset-x-auto sm:bottom-4 sm:right-4 sm:h-[36rem] sm:w-[26rem] sm:rounded-2xl">
-          <div className="flex items-center justify-between border-b-2 border-border px-4 py-3">
-            <span className="text-lg font-semibold">{c.title}</span>
-            <button type="button" aria-label="Cerrar" onClick={() => setOpen(false)} className="rounded-full p-2 hover:bg-muted">
-              <X className="size-5" />
-            </button>
-          </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            <p className="rounded-2xl bg-muted px-4 py-3 text-base">{c.hello}</p>
-            {visible.length === 0 && (
-              <div className="flex flex-col gap-2">
-                {c.examples.map((ex) => (
-                  <button
-                    key={ex}
-                    type="button"
-                    onClick={() => send(ex)}
-                    className="rounded-2xl border-2 border-border px-4 py-3 text-left text-base hover:bg-muted"
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
-            )}
-            {visible.map((m, i) => (
-              <div key={i} className="space-y-3">
-                {shownText(m) && (
-                  <p
-                    className={cn(
-                      "whitespace-pre-wrap rounded-2xl px-4 py-3 text-base",
-                      m.role === "user" ? "ml-8 bg-primary text-primary-foreground" : "mr-8 bg-muted",
-                    )}
-                  >
-                    {shownText(m)}
-                  </p>
-                )}
-                {dossiers(m).map((d, j) => (
-                  <DossierCard key={j} d={d} />
-                ))}
-              </div>
-            ))}
-            {busy && <Loader2 className="size-5 animate-spin text-muted-foreground" />}
-            {error && <p className="text-base text-destructive">{error}</p>}
-            <div ref={endRef} />
-          </div>
-
-          <form
-            className="flex gap-2 border-t-2 border-border p-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              send(text);
-            }}
-          >
-            <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={c.placeholder} className="rounded-full px-4" />
-            <Button type="submit" disabled={busy || !text.trim()} className="h-11 w-11 shrink-0 rounded-full p-0" aria-label="Enviar">
-              <Send className="size-5" />
-            </Button>
-          </form>
+    <div className="animate-in fade-in slide-in-from-bottom-4 fixed inset-x-3 bottom-3 z-[70] flex h-[78dvh] max-h-[40rem] flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl shadow-black/30 duration-300 md:inset-x-auto md:right-6 md:bottom-6 md:h-[36rem] md:w-[26rem]">
+      <div className="relative flex items-center gap-4 overflow-hidden bg-linear-to-r from-(--demo-brand) to-(--demo-light) px-5 py-4 text-(--demo-on)">
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-0 w-1/4 animate-shimmer bg-linear-to-r from-transparent via-white/25 to-transparent motion-reduce:hidden"
+        />
+        <div className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-(--demo-brand)">
+          <Sparkles className="size-5" />
         </div>
+        <div className="relative min-w-0 flex-1">
+          <p className="truncate text-lg leading-tight font-bold">{labels.ask}</p>
+          <p className="truncate text-xs opacity-80">
+            {labels.titlePrefix} · Autónomo
+          </p>
+        </div>
+        <button
+          onClick={() => setOpen(false)}
+          aria-label={labels.close}
+          className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-white/20 transition hover:bg-white/35"
+        >
+          <X className="size-5" />
+        </button>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-3 overflow-y-auto bg-(--demo-soft)/45 px-5 py-5 text-[0.95rem]">
+        {messages.map((m, i) =>
+          m.role === "card" ? (
+            <DossierCard key={i} d={m.d} />
+          ) : (
+            <div
+              key={i}
+              className={cn(
+                "max-w-[88%] rounded-2xl px-4 py-2.5 whitespace-pre-line",
+                m.role === "user" ? "ml-auto rounded-br-sm bg-(--demo-soft)" : "rounded-bl-sm bg-white shadow-sm ring-1 ring-black/5",
+              )}
+            >
+              {m.text}
+            </div>
+          ),
+        )}
+        {thinking && (
+          <div className="flex w-fit gap-1 rounded-2xl rounded-bl-sm bg-white px-4 py-3.5 shadow-sm ring-1 ring-black/5">
+            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground" />
+            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:150ms]" />
+            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:300ms]" />
+          </div>
+        )}
+        {pending !== null && (
+          <div className="max-w-[88%] rounded-2xl rounded-bl-sm bg-white px-4 py-2.5 whitespace-pre-line shadow-sm ring-1 ring-black/5">
+            {pending.slice(0, chars)}
+            <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-blink bg-foreground" />
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {showTip && (
+        <p className="flex items-center justify-center gap-2 border-t px-4 pt-3 text-center text-sm text-muted-foreground">
+          <Mic className="size-4 shrink-0 text-(--demo-brand)" />
+          {labels.micTip}
+        </p>
       )}
-    </>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        className={cn("flex items-center gap-2 px-3 py-3 md:gap-2", !showTip && "border-t")}
+      >
+        <div className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-full border bg-background px-4 md:min-h-14 md:px-5">
+          <input
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={listening ? labels.listening : labels.placeholder}
+            disabled={busy}
+            className="h-11 w-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:h-12"
+          />
+          {listening && <Waveform className="h-6 w-14 shrink-0 scale-y-50" />}
+        </div>
+        {canListen && (
+          <button
+            type="button"
+            onClick={toggleMic}
+            aria-label={labels.mic}
+            className="relative flex size-12 shrink-0 items-center justify-center rounded-full border-2 border-(--demo-brand)/40 text-(--demo-brand) hover:bg-(--demo-soft) md:size-14"
+          >
+            {listening && <span className="absolute inset-0 animate-ring rounded-full bg-(--demo-brand)/30 motion-reduce:hidden" />}
+            {micHint === "on" && !listening && (
+              <span className="absolute inset-0 animate-ring rounded-full bg-(--demo-brand)/40 motion-reduce:hidden" />
+            )}
+            <Mic className="relative size-6" />
+          </button>
+        )}
+        <button
+          type="submit"
+          aria-label={labels.send}
+          disabled={busy || !input.trim()}
+          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-(--demo-brand) text-(--demo-on) disabled:opacity-40 md:size-12"
+        >
+          <SendHorizontal className="size-5" />
+        </button>
+      </form>
+    </div>
   );
 }

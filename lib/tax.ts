@@ -68,6 +68,8 @@ interface QuarterTotals {
 }
 
 export interface Summary {
+  /** q4 = alleen het 4e kwartaal tonen, year = alle kwartalen van het jaar */
+  scope: "q4" | "year";
   /** Totalen van het gekozen kwartaal (FOCUS) */
   quarter: QuarterTotals;
   payments: Payment[];
@@ -75,7 +77,8 @@ export interface Summary {
 }
 
 export function calculate(data: AppData, today: Date): Summary {
-  if (!data.profile) return { quarter: { income: 0, ivaOut: 0, retentions: 0, costs: 0, ivaIn: 0 }, payments: [], years: {} };
+  if (!data.profile) return { scope: "q4", quarter: { income: 0, ivaOut: 0, retentions: 0, costs: 0, ivaIn: 0 }, payments: [], years: {} };
+  const scope = data.profile.scope ?? "q4";
   const start = parse(data.profile.startDate);
   const expenses = data.expenses;
 
@@ -184,6 +187,15 @@ export function calculate(data: AppData, today: Date): Summary {
     });
   }
 
+  if (scope === "year") {
+    // Hele jaar: alle kwartaalaangiftes, de jaaroverzichten (390) en de Renta van dit jaar. Geen cuota (handmatig).
+    const inYear = (id: string) => id.endsWith(`-${FOCUS.year}`) || id.includes(`-${FOCUS.year}-`);
+    const focused = payments.filter((p) => p.model !== "RETA" && inYear(p.id));
+    focused.sort((a, b) => a.due.getTime() - b.due.getTime());
+    const y = years[FOCUS.year] ?? { income: 0, ivaOut: 0, retentions: 0, costs: 0, ivaIn: 0 };
+    return { scope, quarter: { income: y.income, ivaOut: y.ivaOut, retentions: y.retentions, costs: y.costs, ivaIn: y.ivaIn }, payments: focused, years };
+  }
+
   // Alleen het gekozen kwartaal tonen (303, 130, 349), plus het jaaroverzicht 390 bij Q4.
   const focused = payments.filter((p) =>
     p.model === "390"
@@ -191,7 +203,7 @@ export function calculate(data: AppData, today: Date): Summary {
       : p.model !== "100" && p.model !== "RETA" && p.id.endsWith(`-${FOCUS.year}-${FOCUS.quarter}`),
   );
   focused.sort((a, b) => a.due.getTime() - b.due.getTime());
-  return { quarter: get(FOCUS.year, FOCUS.quarter), payments: focused, years };
+  return { scope, quarter: get(FOCUS.year, FOCUS.quarter), payments: focused, years };
 }
 
 export const eur = (n: number) =>

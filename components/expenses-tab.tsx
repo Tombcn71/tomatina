@@ -1,5 +1,6 @@
 "use client";
 
+import { FileLink } from "@/components/file-link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ColorPanel } from "@/components/color-panel";
@@ -92,6 +93,7 @@ export function ExpensesTab({ expenses, onChange }: { expenses: Expense[]; onCha
                 <li key={x.id} className="flex items-start justify-between gap-3 rounded-xl bg-card p-4 ring-1 ring-border">
                   <div className="min-w-0 space-y-0.5">
                     <p className="text-base font-semibold">{x.description}</p>
+                    {x.file && <FileLink path={x.file} />}
                     <p className="text-sm text-muted-foreground">{categoryById(x.category).label[lang]}</p>
                     <p className="text-sm text-muted-foreground">
                       {listDate.format(parseDate(x.date))}
@@ -133,7 +135,7 @@ export function ExpensesTab({ expenses, onChange }: { expenses: Expense[]; onCha
                         {listDate.format(parseDate(x.date))}
                       </td>
                       <td className="px-4 py-3.5">
-                        <div className="font-medium">{x.description}</div>
+                        <div className="font-medium">{x.description} {x.file && <FileLink path={x.file} />}</div>
                         <div className="text-sm text-muted-foreground">{categoryById(x.category).label[lang]}</div>
                       </td>
                       <td className="px-4 py-3.5 text-right font-medium tabular-nums">{eur(x.amount)}</td>

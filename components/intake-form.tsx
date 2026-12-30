@@ -21,7 +21,8 @@ export function IntakeForm({
   const [personName, setPersonName] = useState(name);
   const [startDate, setStartDate] = useState(initial?.startDate ?? "");
   const [types, setTypes] = useState<ClientType[]>(initial?.clientTypes ?? ["es"]);
-  const [ret, setRet] = useState(String(initial?.retentionPct || 7));
+  const [scope, setScope] = useState<"q4" | "year">(initial ? (initial.scope ?? "q4") : "year");
+  const [ret, setRet] = useState(String(initial?.retentionPct ?? 7));
 
   const toggle = (t: ClientType) => setTypes((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
 
@@ -37,7 +38,7 @@ export function IntakeForm({
           onSubmit={(e) => {
             e.preventDefault();
             onSave(
-              { startDate, monthlyQuota: initial?.monthlyQuota ?? 0, retentionPct: Number(ret), clientTypes: types },
+              { startDate, monthlyQuota: initial?.monthlyQuota ?? 0, retentionPct: Math.min(100, Math.max(0, Number(ret) || 0)), clientTypes: types, scope },
               personName.trim() || name,
             );
           }}
@@ -47,6 +48,13 @@ export function IntakeForm({
           </Field>
           <Field label={t.startDate}>
             <Input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </Field>
+
+          <Field label={t.scopeQuestion}>
+            <NativeSelect value={scope} onChange={(e) => setScope(e.target.value as "q4" | "year")}>
+              <option value="year">{t.scopeYear}</option>
+              <option value="q4">{t.scopeQ4}</option>
+            </NativeSelect>
           </Field>
 
           <fieldset className="space-y-2 text-sm sm:col-span-3">
@@ -69,10 +77,19 @@ export function IntakeForm({
               label={t.retQuestion}
               hint={t.retHint}
             >
-              <NativeSelect value={ret} onChange={(e) => setRet(e.target.value)}>
-                <option value="7">{t.ret7}</option>
-                <option value="15">15%</option>
-              </NativeSelect>
+              <div className="relative">
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={ret}
+                  onChange={(e) => setRet(e.target.value)}
+                  className="pr-10"
+                />
+                <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-muted-foreground">%</span>
+              </div>
             </Field>
           )}
 

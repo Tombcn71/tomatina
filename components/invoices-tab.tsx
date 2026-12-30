@@ -1,5 +1,6 @@
 "use client";
 
+import { FileLink } from "@/components/file-link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ColorPanel } from "@/components/color-panel";
@@ -110,6 +111,7 @@ export function InvoicesTab({
                 <li key={i.id} className="flex items-start justify-between gap-3 rounded-xl bg-card p-4 ring-1 ring-border">
                   <div className="min-w-0 space-y-0.5">
                     <p className="truncate text-base font-semibold">{i.client}</p>
+                    {i.file && <FileLink path={i.file} />}
                     <p className="text-sm text-muted-foreground">{listDate.format(parseDate(i.date))}</p>
                     <p className="text-sm text-muted-foreground">
                       IVA {i.ivaPct ? eur((i.base * i.ivaPct) / 100) : "0%"}
@@ -151,7 +153,9 @@ export function InvoicesTab({
                       <td className="whitespace-nowrap px-4 py-3.5 text-muted-foreground tabular-nums">
                         {listDate.format(parseDate(i.date))}
                       </td>
-                      <td className="px-4 py-3.5 font-medium">{i.client}</td>
+                      <td className="px-4 py-3.5 font-medium">
+                        {i.client} {i.file && <FileLink path={i.file} />}
+                      </td>
                       <td className="px-4 py-3.5 text-right font-medium tabular-nums">{eur(i.base)}</td>
                       <td className="px-4 py-3.5 text-right tabular-nums text-muted-foreground">
                         {i.ivaPct ? eur((i.base * i.ivaPct) / 100) : "0%"}

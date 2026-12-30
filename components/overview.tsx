@@ -86,7 +86,7 @@ export function NowSummary({ summary, paid, today }: { summary: Summary; paid: s
           {taxDate ? tr.mandatoryUntil(shortDate.format(taxDate)) : tr.mandatory}
         </h2>
         <span className="rounded-full bg-secondary px-3 py-1 text-sm font-semibold text-secondary-foreground">
-          Q4 {FOCUS.year}
+          {summary.scope === "year" ? tr.wholeYear(FOCUS.year) : `Q4 ${FOCUS.year}`}
         </span>
       </div>
       <div className="grid gap-4">
